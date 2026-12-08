@@ -8,6 +8,9 @@ __pycache__/
 /input_books/**
 !/input_books/.gitkeep
 
+/input_audio/**
+!/input_audio/.gitkeep
+
 /workspace/**
 !/workspace/.gitkeep
 

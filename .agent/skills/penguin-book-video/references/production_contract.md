@@ -28,6 +28,33 @@ output_videos/<book_slug>/episode_001_final.mp4
 
 States: `awaiting_source` → `awaiting_topic` (skip if topic supplied) → `awaiting_script_approval` (quality only) → `awaiting_prompt_approval` (quality only) → `awaiting_muse_clips` → `needs_clips` (if insufficient/invalid) or `editing` → `awaiting_final_approval` (quality only) → `complete`. `blocked` can represent tool/rights/source failure; store previous checkpoint and exact recovery instruction. Do not rely on conversational memory alone. No background work or automatic publishing. Explicitly hand off to user when manual action is necessary.
 
+## MODE B (Audio-first) Contract Extensions
+
+When `production_state.json` sets `"production_mode": "audio_first"` (instead of default `"script_first"`):
+
+```
+workspace/<project_slug>/episode_001/
+  audio_analysis.json          # Stage 1 measured acoustics/transcript + inferred cuts
+  transcript.srt               # Written only when measured timed segments exist
+  emotional_arc.json           # Segment energy/mood progression
+  storyboard.md                # Visual storytelling & metaphors
+  scene_plan.json              # Canonical MODE B plan (validated by scene_plan.schema.json)
+  muse_prompts.md              # Ordered Image + Video English prompts & upload assets
+  edit_timeline.json           # Generated in Stage 5 from master audio + probed clips
+  quality_report.md            # Generated in Stage 5 QC
+  production_state.json
+  clips/scene_01.mp4 ...
+  audio/master_audio.wav       # Lossless stereo master prepared from source sound
+  audio/master_timings.json    # Master clock timings & transcript cues
+  subtitles/subtitles.srt, subtitles.ass
+  renders/draft.mp4
+output_videos/<project_slug>/episode_001/final_video.mp4
+```
+
+- `scene_plan.json` must validate against [scene_plan.schema.json](scene_plan.schema.json) (`validate_episode.py --mode audio_first`).
+- MODE B states add `awaiting_audio`, `awaiting_audio_analysis`, `awaiting_storyboard_approval`, then converge on `awaiting_prompt_approval` → `awaiting_muse_clips` → `needs_clips`/`editing` → `awaiting_final_approval` → `complete`.
+- In MODE B, `edit_plan.json` is optional (synthesized cleanly from `scene_plan.json` if omitted), `source_audio` is the master timeline (no TTS voiceover, no speed/tempo changes), and Muse clip audio is muted by default (`mute_generated_audio: true`).
+
 On narration or scene change increment script_revision; invalidate downstream prompt approval and timeline/audio/subtitle/draft/final validity as relevant. Preserve previous files with revision suffix/archive; mark clips affected by changed visuals as stale, and reuse only if verified still compatible and recorded. Never silently overwrite approved outputs. Post-production can resume only with consistent current revisions and validated clip manifest.
 
 Run from repository root (PowerShell or bash):

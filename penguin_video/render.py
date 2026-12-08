@@ -103,7 +103,8 @@ def _scene_graph(scenes: list[dict], fps: int) -> tuple[list[str], str]:
         if scene["overlap_frames"]:
             duration = scene["overlap_frames"] / fps
             start = scene["start_frame"] / fps
-            effect = f"xfade=transition=fade:duration={duration:.9f}:offset={start:.9f}"
+            effect_name = "fadeblack" if scene.get("transition_in") == "fadeblack" else "fade"
+            effect = f"xfade=transition={effect_name}:duration={duration:.9f}:offset={start:.9f}"
         else:
             effect = "concat=n=2:v=1:a=0"
         filters.append(f"{current}[s{index}]{effect},{_clock(fps)}[join{index}]")
@@ -172,10 +173,13 @@ def _cover_graph(paths: EpisodePaths, timeline: dict, scratch: Path, inputs: lis
     return current
 
 
-def _stage_captions(paths: EpisodePaths, scratch: Path, settings: Settings) -> str:
+def _stage_captions(paths: EpisodePaths, scratch: Path, settings: Settings) -> str | None:
     captions = paths.subtitles / "subtitles.ass"
     if not captions.is_file() or captions.stat().st_size == 0:
         raise PipelineError("Missing subtitles/subtitles.ass. Run the subtitle stage first.")
+    content = captions.read_text(encoding="utf-8-sig")
+    if not any(line.startswith("Dialogue:") for line in content.splitlines()):
+        return None
     shutil.copyfile(captions, scratch / "captions.ass")
     fonts = resolve_repo(paths.root, settings["subtitles"]["font_dir"])
     if fonts.is_dir():
@@ -240,7 +244,7 @@ def render_video(paths: EpisodePaths, timeline: dict, settings: Settings, media:
         duration = frame_count / fps
         fade_in = min(video["fade_in_s"], duration / 2)
         fade_out = min(video["fade_out_s"], duration / 2)
-        finish = [captions]
+        finish = [captions] if captions else []
         if fade_in:
             finish.append(f"fade=t=in:st=0:d={fade_in:.9f}")
         if fade_out:

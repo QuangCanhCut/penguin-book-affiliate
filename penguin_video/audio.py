@@ -308,3 +308,87 @@ def mix_audio(paths: EpisodePaths, timeline: dict, settings: Settings, media: Me
     }
     write_json(paths.audio / "audio_report.json", report)
     return report
+
+
+def mix_audio_master(paths: EpisodePaths, timeline: dict, settings: Settings, media: Media) -> dict:
+    """Preserve MODE B master sound as timeline clock, mute Muse clips, and optionally layer approved SFX."""
+    rate = settings["audio"]["sample_rate"]
+    samples = round(timeline["duration_s"] * rate)
+    master = paths.audio / "master_audio.wav"
+    paths.audio.mkdir(parents=True, exist_ok=True)
+    duration = _probe_audio(media, master)
+    tolerance = 1 / timeline["fps"] + 0.005
+    if abs(duration - samples / rate) > tolerance:
+        raise PipelineError("Master audio length differs from edit_timeline. Re-run prepare-audio and timeline.")
+
+    warnings: list[str] = []
+    target = settings["audio"]["loudness_lufs"]
+    peak_target = settings["audio_first"]["master_true_peak_db"]
+    normalize_master = settings["audio_first"]["normalize_master"]
+
+    music = paths.audio / "music_mix.wav"
+    ambience = paths.audio / "ambience_mix.wav"
+    sfx = paths.audio / "sfx_mix.wav"
+    final = paths.audio / "final_audio.wav"
+    groups = _prepared_events(paths, timeline, media, warnings)
+    has_extra_layers = bool(groups["ambience"] or groups["sfx"])
+
+    with TemporaryDirectory(prefix="mix-master-", dir=paths.audio) as work:
+        scratch = Path(work)
+        _silence(media, music, rate, samples)
+        _mix_events(media, scratch, ambience, groups["ambience"], rate, samples)
+        _mix_events(media, scratch, sfx, groups["sfx"], rate, samples)
+
+        if not has_extra_layers and not normalize_master:
+            with temporary_output(final) as temp:
+                graph = f"[0:a:0]{_format_audio(rate)},{_stem_duration(samples)}[out]"
+                _write_stem(media, temp, rate, samples, ["-i", master], graph, codec="pcm_s24le")
+                after = _measure(media, temp, target, peak_target)
+                tp = _number(after["input_tp"])
+                if tp is None or tp >= 0.0:
+                    warnings.append(
+                        f"Source audio true peak was {tp} dBTP (>= 0); applied gentle peak limiter to prevent clipping."
+                    )
+                    limit_lin = 10 ** (peak_target / 20)
+                    lim_graph = (
+                        f"[0:a:0]{_format_audio(rate)},alimiter=limit={limit_lin:.6f}:attack=5:release=50,"
+                        f"{_stem_duration(samples)}[out]"
+                    )
+                    _write_stem(media, temp, rate, samples, ["-i", master], lim_graph, codec="pcm_s24le")
+                    after = _measure(media, temp, target, peak_target)
+            before = after
+        else:
+            premaster = scratch / "premaster.wav"
+            graph = (
+                f"[0:a:0]{_format_audio(rate)},{_stem_duration(samples)}[master];"
+                "[master][1:a:0][2:a:0]amix=inputs=3:normalize=0[out]"
+            )
+            media.ffmpeg([
+                "-xerror", "-i", master, "-i", ambience, "-i", sfx,
+                "-filter_complex_threads", "1", "-filter_complex", graph, "-map", "[out]",
+                "-c:a", "pcm_f32le", premaster,
+            ])
+            master_settings = {**settings, "audio": {**settings["audio"], "true_peak_db": peak_target}}
+            before, after = _master(media, premaster, final, master_settings, rate, samples)
+
+    report = {
+        "production_mode": "audio_first",
+        "master_audio_preserved": True,
+        "muse_audio_muted": True,
+        "sample_rate": rate,
+        "channels": 2,
+        "duration_s": samples / rate,
+        "track_paths": {path.stem: relative(paths.root, path) for path in (master, music, ambience, sfx, final)},
+        "ducking_applied": False,
+        "ambience_events": len(groups["ambience"]),
+        "sfx_events": len(groups["sfx"]),
+        "premaster_lufs": _number(before["input_i"]),
+        "integrated_lufs": _number(after["input_i"]),
+        "true_peak_dbtp": _number(after["input_tp"]),
+        "loudness_range_lu": _number(after["input_lra"]),
+        "listening_review": "REVIEW_REQUIRED",
+        "rights_reminder": "Verify TikTok/commercial usage rights for the original sound before publishing.",
+        "warnings": warnings,
+    }
+    write_json(paths.audio / "audio_report.json", report)
+    return report

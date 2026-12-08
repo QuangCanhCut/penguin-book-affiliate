@@ -1,0 +1,9 @@
+# Optional local dependencies for MODE B (Audio-first) Stage 1 Audio Intelligence.
+# Zero paid APIs required. Install in .venv when you want full local ASR and BPM/beat tracking:
+#   .\.venv\Scripts\python.exe -m pip install -r requirements-audio.txt
+faster-whisper>=1.1.0
+librosa>=0.10.2
+numpy>=1.26.0
+soundfile>=0.12.1
+# Alternative ASR backend if preferred over faster-whisper:
+# openai-whisper>=20240930

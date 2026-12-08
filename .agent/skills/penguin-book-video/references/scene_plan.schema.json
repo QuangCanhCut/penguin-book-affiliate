@@ -1,0 +1,429 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Penguin Audio-First Scene Plan",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "production_mode": {
+      "const": "audio_first"
+    },
+    "plan_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "project_slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "episode_id": {
+      "type": "string",
+      "pattern": "^episode_[0-9]{3,}$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "theme": {
+      "enum": [
+        "motivational",
+        "emotional_storytelling",
+        "self_improvement",
+        "psychology",
+        "healing",
+        "other"
+      ]
+    },
+    "source_audio": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sample_rate": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channels": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rights_status": {
+          "enum": [
+            "unverified_requires_user_check",
+            "approved",
+            "original",
+            "licensed",
+            "public_domain"
+          ]
+        },
+        "rights_note": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "duration_s",
+        "sample_rate",
+        "channels",
+        "rights_status",
+        "rights_note"
+      ],
+      "additionalProperties": false
+    },
+    "timing_status": {
+      "enum": [
+        "measured",
+        "estimated"
+      ]
+    },
+    "muse_clip_duration_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reference_mode": {
+      "enum": [
+        "unknown",
+        "single",
+        "multiple"
+      ]
+    },
+    "audio_generation_policy": {
+      "enum": [
+        "mute_muse_keep_master_audio",
+        "allow_selective_sfx_keep_master_audio",
+        "custom_user_approved"
+      ]
+    },
+    "book_promotion_enabled": {
+      "type": "boolean"
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "pattern": "^scene_[0-9]{2,}$"
+          },
+          "start_s": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "required_duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "phase": {
+            "enum": [
+              "hook",
+              "setup",
+              "tension",
+              "reflection",
+              "buildup",
+              "climax",
+              "release",
+              "outro",
+              "broll"
+            ]
+          },
+          "audio_segment": {
+            "type": "object",
+            "properties": {
+              "transcript_text": {
+                "type": "string"
+              },
+              "is_speech": {
+                "type": "boolean"
+              },
+              "audio_energy": {
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "climax",
+                  "silence"
+                ]
+              },
+              "music_cue": {
+                "type": "string",
+                "minLength": 1
+              },
+              "key_line": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "transcript_text",
+              "is_speech",
+              "audio_energy",
+              "music_cue",
+              "key_line"
+            ],
+            "additionalProperties": false
+          },
+          "emotional_objective": {
+            "type": "string",
+            "minLength": 1
+          },
+          "visual_concept": {
+            "type": "string",
+            "minLength": 1
+          },
+          "character_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^CH0[1-8]$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "character_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "character_expression": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "character_action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reference_assets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+            }
+          },
+          "background_id": {
+            "type": "string",
+            "pattern": "^BG(0[1-9]|10)$"
+          },
+          "background_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lighting_and_palette": {
+            "type": "string",
+            "minLength": 1
+          },
+          "shot": {
+            "enum": [
+              "wide",
+              "medium",
+              "close",
+              "detail"
+            ]
+          },
+          "camera_angle": {
+            "type": "string",
+            "minLength": 1
+          },
+          "camera_movement": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_frame_requirement": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_frame_requirement": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "image_prompt_en": {
+            "type": "string",
+            "minLength": 1
+          },
+          "video_prompt_en": {
+            "type": "string",
+            "minLength": 1
+          },
+          "negative_constraints_en": {
+            "type": "string",
+            "minLength": 1
+          },
+          "transition_in": {
+            "enum": [
+              "cut",
+              "crossfade",
+              "fadeblack"
+            ]
+          },
+          "transition_out": {
+            "enum": [
+              "cut",
+              "crossfade",
+              "fadeblack"
+            ]
+          },
+          "overlap_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1.0
+          },
+          "muse_instructions_vi": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sfx_optional": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "mute_generated_audio": {
+            "type": "boolean"
+          },
+          "clip_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+          }
+        },
+        "required": [
+          "scene_id",
+          "start_s",
+          "end_s",
+          "required_duration_s",
+          "phase",
+          "audio_segment",
+          "emotional_objective",
+          "visual_concept",
+          "character_id",
+          "character_path",
+          "character_expression",
+          "character_action",
+          "reference_assets",
+          "background_id",
+          "background_path",
+          "environment",
+          "lighting_and_palette",
+          "shot",
+          "camera_angle",
+          "camera_movement",
+          "start_frame_requirement",
+          "end_frame_requirement",
+          "image_prompt_en",
+          "video_prompt_en",
+          "negative_constraints_en",
+          "transition_in",
+          "transition_out",
+          "overlap_s",
+          "muse_instructions_vi",
+          "sfx_optional",
+          "mute_generated_audio",
+          "clip_path"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "production_mode",
+    "plan_revision",
+    "project_slug",
+    "episode_id",
+    "title",
+    "theme",
+    "source_audio",
+    "timing_status",
+    "muse_clip_duration_s",
+    "reference_mode",
+    "audio_generation_policy",
+    "book_promotion_enabled",
+    "scenes"
+  ],
+  "additionalProperties": false
+}

@@ -7,12 +7,13 @@ from pathlib import Path
 
 from . import __version__
 from .assets import inspect_assets, inspect_image, save_asset_report
-from .audio import mix_audio
+from .audio import mix_audio, mix_audio_master
+from .audio_analysis import prepare_master_audio
 from .clips import clip_files, inspect_clips
 from .io_utils import PipelineError, digest, read_json, sha256, write_json
 from .models import load_state
 from .paths import relative, resolve_repo, writable_path
-from .qc import CREATIVE_FILES, quality_check
+from .qc import AUDIO_FIRST_FILES, CREATIVE_FILES, quality_check
 from .render import render_video
 from .state import Checkpoints, dependency_hashes, fingerprint, now
 from .subtitles import find_font, generate_subtitles
@@ -22,14 +23,20 @@ from .voiceover import generate_voice
 LOG = logging.getLogger(__name__)
 PACKAGE = Path(__file__).resolve().parent
 PRODUCTION = ("check-assets", "probe-clips", "voiceover", "timeline", "subtitles", "mix-audio", "render", "qc")
+PRODUCTION_AUDIO_FIRST = ("check-assets", "probe-clips", "prepare-audio", "timeline", "subtitles", "mix-audio", "render", "qc")
 STAGE_SETTINGS = {
     "check-assets": ("subtitles",), "probe-clips": (), "voiceover": ("voice", "audio", "video"),
+    "prepare-audio": ("audio", "audio_first", "video"),
     "timeline": ("timeline", "video", "audio"), "subtitles": ("subtitles", "video"),
     "mix-audio": ("audio",), "render": ("video", "audio", "subtitles"), "qc": ("video", "audio", "subtitles"),
 }
 UPSTREAM = {
     "timeline": ("probe-clips", "voiceover"), "subtitles": ("timeline",),
     "mix-audio": ("timeline",), "render": ("timeline", "subtitles", "mix-audio"), "qc": ("render",),
+}
+UPSTREAM_AUDIO_FIRST = {
+    "timeline": ("probe-clips", "prepare-audio"), "subtitles": ("timeline", "prepare-audio"),
+    "mix-audio": ("timeline", "prepare-audio"), "render": ("timeline", "subtitles", "mix-audio"), "qc": ("render",),
 }
 
 
@@ -69,16 +76,26 @@ def _font_keys(paths, settings) -> dict:
 
 
 def _snapshot(paths, data, settings, media) -> str:
-    files = [paths.working(name) for name in ("script.json", "edit_plan.json", *CREATIVE_FILES)]
+    is_audio_first = data.production_mode == "audio_first"
+    plan_name = "scene_plan.json" if is_audio_first else "script.json"
+    creative = AUDIO_FIRST_FILES if is_audio_first else CREATIVE_FILES
+    files = [paths.working(name) for name in (plan_name, "edit_plan.json", *creative)]
+    if is_audio_first:
+        files.append(paths.working("transcript.srt"))
     files.extend(clip_files(paths))
     files.extend(_asset_files(paths, data.edit))
     files.extend(_asset_files(paths, data.scenes))
+    if is_audio_first and data.script.get("source_audio", {}).get("path"):
+        files.append(resolve_repo(paths.root, data.script["source_audio"]["path"]))
     return fingerprint(paths, files, {"settings": settings, "tools": _tool_keys(media), "fonts": _font_keys(paths, settings),
                                       "version": __version__, "engine_code": _engine_key(),
-                                      "revision": data.script["script_revision"], "mode": data.state["mode"]})
+                                      "revision": data.script["script_revision"], "mode": data.state["mode"],
+                                      "production_mode": data.production_mode})
 
 
 def _provider_is_edge(data, settings) -> bool:
+    if data.production_mode == "audio_first":
+        return False
     plan = data.edit.get("voice", {})
     return not plan.get("path") and (plan.get("provider") or settings["voice"]["provider"]) in ("edge", "edge-tts", "edge_tts")
 
@@ -114,18 +131,23 @@ class Production:
         self.settings = settings
         self.media = media
         self.options = options
+        self.is_audio_first = data.production_mode == "audio_first"
         self.checkpoints = Checkpoints(paths, data, reuse=options.resume and not options.force and settings["cache"]["enabled"])
         self.base = {"version": __version__, "engine_code": _engine_key(),
-                     "tools": _tool_keys(media), "revision": data.script["script_revision"]}
+                     "tools": _tool_keys(media), "revision": data.script["script_revision"],
+                     "production_mode": data.production_mode}
+        self.plan_file = paths.working("scene_plan.json" if self.is_audio_first else "script.json")
         self.manifest = paths.working("clip_manifest.json")
-        self.timeline = paths.working("timeline.json")
-        self.timing = paths.working("audio/voiceover_timestamps.json")
-        self.voice_wav = paths.working("audio/voiceover.wav")
+        self.timeline = paths.working("edit_timeline.json" if self.is_audio_first else "timeline.json")
+        self.timing = paths.working("audio/master_timings.json" if self.is_audio_first else "audio/voiceover_timestamps.json")
+        self.voice_wav = paths.working("audio/master_audio.wav" if self.is_audio_first else "audio/voiceover.wav")
         self.srt = paths.working("subtitles/subtitles.srt")
         self.ass = paths.working("subtitles/subtitles.ass")
         self.mixed = paths.working("audio/final_audio.wav")
         self.draft = paths.working("renders/preview.mp4" if options.preview else "renders/draft.mp4")
         self.qc = paths.working("qc_report.json")
+        self.qc_md = paths.working("quality_report.md" if self.is_audio_first else "qc_report.md")
+        self.final_target = paths.final_audio_first if self.is_audio_first else paths.final
 
     def _context(self, stage):
         ordinary = stage.removesuffix("-preview")
@@ -155,11 +177,12 @@ class Production:
                 or dependencies != dependency_hashes(self.paths, [resolve_repo(self.paths.root, name) for name in dependencies])):
             raise PipelineError(f"Missing or changed {stage} artifacts. Run --stage post-production --resume first.")
         if stage == "probe-clips" and set(dependencies) != {relative(self.paths.root, file) for file in clip_files(self.paths)} | {
-                relative(self.paths.root, self.paths.working("script.json")), relative(self.paths.root, self.paths.working("edit_plan.json"))}:
+                relative(self.paths.root, self.plan_file), relative(self.paths.root, self.paths.working("edit_plan.json"))}:
             raise PipelineError("The clip inventory changed. Run --stage post-production --resume.")
         ordinary = stage.removesuffix("-preview")
         seen.add(stage)
-        for upstream in UPSTREAM.get(ordinary, ()):
+        upstream_map = UPSTREAM_AUDIO_FIRST if self.is_audio_first else UPSTREAM
+        for upstream in upstream_map.get(ordinary, ()):
             self._require("render-preview" if stage == "qc-preview" and upstream == "render" else upstream, seen)
 
     def _need(self, path):
@@ -194,7 +217,7 @@ class Production:
 
         if self.options.confirm_clips and self.manifest.is_file() and self._need(self.manifest).get("unconfirmed"):
             self.checkpoints.stages.pop("probe-clips", None)
-        self._run("probe-clips", [*clips, self.paths.working("script.json"), self.paths.working("edit_plan.json")],
+        self._run("probe-clips", [*clips, self.plan_file, self.paths.working("edit_plan.json")],
                   self.data.scenes, artifacts, action)
         manifest = self._need(self.manifest)
         if manifest["unconfirmed"] and self.options.stage != "probe-clips":
@@ -205,6 +228,8 @@ class Production:
         self.checkpoints.save()
 
     def voiceover(self):
+        if self.is_audio_first:
+            raise PipelineError("MODE B (audio_first) preserves the original sound as master clock; use --stage prepare-audio instead of voiceover.")
         plan = self.data.edit.get("voice", {})
         files = [self.paths.working("script.json"), *_asset_files(self.paths, plan)]
         files.append(self.paths.working("edit_plan.json"))
@@ -220,10 +245,27 @@ class Production:
         self.checkpoints.engine.setdefault("warnings", {})["voiceover"] = timings.get("warnings", [])
         self.checkpoints.save()
 
+    def prepare_audio(self):
+        if not self.is_audio_first:
+            raise PipelineError("--stage prepare-audio applies only to MODE B (audio_first) episodes.")
+        source_audio = resolve_repo(self.paths.root, self.data.script["source_audio"]["path"])
+        files = [self.plan_file, self.paths.working("edit_plan.json"), source_audio,
+                 self.paths.working("audio_analysis.json"), self.paths.working("transcript.srt")]
+        values = [self.settings["audio"]["sample_rate"], self.settings["audio_first"],
+                  [{key: scene[key] for key in ("scene_id", "start_s", "end_s", "required_duration_s")} for scene in self.data.scenes]]
+        self._run("prepare-audio", files, values, [self.timing, self.voice_wav],
+                  lambda: prepare_master_audio(self.paths, self.data, self.settings, self.media))
+        timings = self._need(self.timing)
+        LOG.info("Master audio measured at %.3fs", timings["duration_s"])
+        for warning in timings.get("warnings", []):
+            LOG.warning(warning)
+        self.checkpoints.engine.setdefault("warnings", {})["prepare-audio"] = timings.get("warnings", [])
+        self.checkpoints.save()
+
     def build_timeline(self):
         self._require("probe-clips")
-        self._require("voiceover")
-        files = [self.manifest, self.timing, self.paths.working("script.json"), self.paths.working("edit_plan.json"),
+        self._require("prepare-audio" if self.is_audio_first else "voiceover")
+        files = [self.manifest, self.timing, self.plan_file, self.paths.working("edit_plan.json"),
                  *_asset_files(self.paths, self.data.edit), *_asset_files(self.paths, self.data.scenes)]
         values = [self.settings[key] for key in ("timeline", "video", "audio")]
         self._run("timeline", files, values, [self.timeline], lambda: write_json(self.timeline, build_timeline(
@@ -231,7 +273,7 @@ class Production:
 
     def subtitles(self):
         self._require("timeline")
-        self._require("voiceover")
+        self._require("prepare-audio" if self.is_audio_first else "voiceover")
         report = self.paths.working("subtitles/subtitle_report.json")
         self._run("subtitles", [self.timeline, self.timing], [self.settings["subtitles"], self.settings["video"], _font_keys(self.paths, self.settings)],
                   [self.srt, self.ass, report], lambda: write_json(report, generate_subtitles(
@@ -240,13 +282,15 @@ class Production:
 
     def mix_audio(self):
         self._require("timeline")
-        self._require("voiceover")
+        self._require("prepare-audio" if self.is_audio_first else "voiceover")
         timeline = self._need(self.timeline)
         files = [self.timeline, self.voice_wav, *_asset_files(self.paths, timeline)]
         artifacts = [self.mixed, *(self.paths.working(f"audio/{name}") for name in (
             "audio_report.json", "music_mix.wav", "ambience_mix.wav", "sfx_mix.wav"))]
-        self._run("mix-audio", files, self.settings["audio"], artifacts,
-                  lambda: mix_audio(self.paths, timeline, self.settings, self.media))
+        values = [self.settings["audio"], self.settings["audio_first"]] if self.is_audio_first else self.settings["audio"]
+        action = (lambda: mix_audio_master(self.paths, timeline, self.settings, self.media)) if self.is_audio_first else (
+            lambda: mix_audio(self.paths, timeline, self.settings, self.media))
+        self._run("mix-audio", files, values, artifacts, action)
 
     def render(self):
         for stage in ("timeline", "subtitles", "mix-audio"):
@@ -260,8 +304,11 @@ class Production:
 
     def quality_check(self, before: str):
         self._require("render-preview" if self.options.preview else "render")
-        files = [self.timeline, self.draft, self.srt, self.ass, *(self.paths.working(name) for name in CREATIVE_FILES)]
-        qc_md = self.paths.working("qc_report.md")
+        creative = AUDIO_FIRST_FILES if self.is_audio_first else CREATIVE_FILES
+        files = [self.timeline, self.draft, self.srt, self.ass, *(self.paths.working(name) for name in creative)]
+        if self.is_audio_first:
+            files.append(self.paths.working("transcript.srt"))
+        qc_md = self.qc_md
         publishing = self.paths.working("publishing.md")
         publishing_hash = sha256(publishing) if publishing.is_file() else None
 
@@ -269,14 +316,15 @@ class Production:
             result = quality_check(self.paths, self._need(self.timeline), self.settings, self.media,
                                    self.draft, preview=self.options.preview, input_hash=before)
             if result["technical_status"] != "PASS":
-                raise PipelineError(f"Technical QC failed. Read {self.paths.working('qc_report.md')}.")
+                raise PipelineError(f"Technical QC failed. Read {self.qc_md}.")
 
-        self._run("qc-preview" if self.options.preview else "qc", files, [before, self.options.preview],
+        extra = [self.settings["audio_first"]] if self.is_audio_first else []
+        self._run("qc-preview" if self.options.preview else "qc", files, [before, self.options.preview, *extra],
                   [self.qc, qc_md], action)
         result = self._need(self.qc)
         if not self._frames_match(result):
             self.checkpoints.stages.pop("qc-preview" if self.options.preview else "qc", None)
-            self._run("qc-preview" if self.options.preview else "qc", files, [before, self.options.preview],
+            self._run("qc-preview" if self.options.preview else "qc", files, [before, self.options.preview, *extra],
                       [self.qc, qc_md], action)
             result = self._need(self.qc)
         if _snapshot(self.paths, self.data, self.settings, self.media) != before:
@@ -291,11 +339,11 @@ class Production:
         ]
         current = load_state(self.paths)
         approval = self.checkpoints.engine.get("final_approval", {})
-        completed = self.paths.final.is_file() and sha256(self.paths.final) == sha256(self.draft) and approval.get("input_hash") == before
+        completed = self.final_target.is_file() and sha256(self.final_target) == sha256(self.draft) and approval.get("input_hash") == before
         status = "complete" if completed else "awaiting_final_approval" if current["mode"] == "quality" else "editing"
         self.checkpoints.save(status=status)
         LOG.info("Draft %s", self.draft)
-        LOG.info("QC %s", self.paths.working("qc_report.md"))
+        LOG.info("QC %s", self.qc_md)
 
     def _frames_match(self, report):
         for row in report["frames"]:
@@ -326,12 +374,19 @@ class Production:
                 candidate["qc_sha256"] != sha256(self.qc) or report["technical_status"] != "PASS"
                 or not self._frames_match(report)):
             raise PipelineError("Inputs or review artifacts changed. Re-render and review the current full draft before export.")
-        final = self.paths.final
+        final = self.final_target
         packages = [(self.draft, final, candidate["draft_sha256"])]
-        for filename, suffix, hash_key in (("publishing.md", "publishing", "publishing_sha256"),
-                                           ("qc_report.md", "qc_report", "qc_md_sha256")):
-            path = f"{relative(self.paths.root, final.parent)}/{self.paths.episode}_{suffix}.md"
-            packages.append((self.paths.working(filename), writable_path(self.paths.root, path, final.parent), candidate[hash_key]))
+        if self.is_audio_first:
+            qc_dest = f"{relative(self.paths.root, final.parent)}/quality_report.md"
+            packages.append((self.qc_md, writable_path(self.paths.root, qc_dest, final.parent), candidate["qc_md_sha256"]))
+            if candidate.get("publishing_sha256") and self.paths.working("publishing.md").is_file():
+                pub_dest = f"{relative(self.paths.root, final.parent)}/publishing.md"
+                packages.append((self.paths.working("publishing.md"), writable_path(self.paths.root, pub_dest, final.parent), candidate["publishing_sha256"]))
+        else:
+            for filename, suffix, hash_key in (("publishing.md", "publishing", "publishing_sha256"),
+                                               ("qc_report.md", "qc_report", "qc_md_sha256")):
+                path = f"{relative(self.paths.root, final.parent)}/{self.paths.episode}_{suffix}.md"
+                packages.append((self.paths.working(filename), writable_path(self.paths.root, path, final.parent), candidate[hash_key]))
         self.media.decode(self.draft)
         if load_state(self.paths) != current:
             raise PipelineError("Production approvals changed during export. Recheck the Skill state and review candidate.")
@@ -348,13 +403,15 @@ class Production:
     def run(self):
         stage = self.options.stage
         actions = {"check-assets": self.check_assets, "probe-clips": self.probe_clips,
-                   "voiceover": self.voiceover, "timeline": self.build_timeline, "subtitles": self.subtitles,
+                   "voiceover": self.voiceover, "prepare-audio": self.prepare_audio,
+                   "timeline": self.build_timeline, "subtitles": self.subtitles,
                    "mix-audio": self.mix_audio, "render": self.render, "export": self.export}
         before = _snapshot(self.paths, self.data, self.settings, self.media) if stage in ("post-production", "qc") else None
         active = stage
+        sequence = PRODUCTION_AUDIO_FIRST if self.is_audio_first else PRODUCTION
         try:
             if stage == "post-production":
-                for active in PRODUCTION[:-1]:
+                for active in sequence[:-1]:
                     actions[active]()
                     if active == "probe-clips":
                         self.checkpoints.save(status="editing")

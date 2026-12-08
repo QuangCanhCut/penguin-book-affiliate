@@ -10,8 +10,10 @@ from .paths import EpisodePaths, resolve_repo
 
 STATUSES = {
     "awaiting_source", "awaiting_topic", "awaiting_script_approval", "awaiting_prompt_approval",
+    "awaiting_audio", "awaiting_audio_analysis", "awaiting_storyboard_approval",
     "awaiting_muse_clips", "needs_clips", "editing", "awaiting_final_approval", "complete", "blocked",
 }
+PRODUCTION_MODES = {"script_first", "audio_first"}
 READY_STATES = {"awaiting_muse_clips", "needs_clips", "editing", "awaiting_final_approval", "complete", "blocked"}
 SKILL = Path(__file__).resolve().parent.parent / ".agent/skills/penguin-book-video"
 
@@ -21,6 +23,7 @@ class EpisodeData:
     script: dict
     edit: dict
     state: dict
+    production_mode: str = "script_first"
 
     @property
     def scenes(self) -> list[dict]:
@@ -36,8 +39,10 @@ def _object(path: Path) -> dict:
 
 def load_state(paths: EpisodePaths) -> dict:
     state = _object(paths.working("production_state.json"))
+    mode_kind = state.get("production_mode", "script_first")
     checks = [
         type(state.get("schema_version")) is int and state["schema_version"] == 1,
+        mode_kind in PRODUCTION_MODES,
         state.get("book_slug") == paths.book and state.get("episode_id") == paths.episode,
         state.get("mode") in ("quality", "fast") and state.get("status") in sorted(STATUSES),
         type(state.get("script_revision")) is int and state["script_revision"] > 0,
@@ -52,17 +57,18 @@ def load_state(paths: EpisodePaths) -> dict:
     return state
 
 
-def _validate_script(paths: EpisodePaths) -> None:
+def _validate_script(paths: EpisodePaths, *, mode: str = "script_first") -> None:
     validator_path = SKILL / "scripts/validate_episode.py"
     spec = importlib.util.spec_from_file_location("penguin_skill_validator", validator_path)
     module = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(module)
-        errors = module.validate(paths.root, paths.directory, workspace=paths.workspace)
+        errors = module.validate(paths.root, paths.directory, workspace=paths.workspace, mode=mode)
     except (ImportError, OSError, ValueError) as exc:
-        raise PipelineError(f"Cannot validate script.json: {exc}. Install requirements.txt and check the Skill files.") from exc
+        raise PipelineError(f"Cannot validate episode contract: {exc}. Install requirements.txt and check the Skill files.") from exc
     if errors:
-        raise PipelineError("Script contract failed:\n" + "\n".join(errors))
+        label = "Scene plan contract failed:\n" if mode == "audio_first" else "Script contract failed:\n"
+        raise PipelineError(label + "\n".join(errors))
 
 
 def finite(value, name: str, minimum: float = 0, maximum: float = math.inf) -> float:
@@ -71,9 +77,85 @@ def finite(value, name: str, minimum: float = 0, maximum: float = math.inf) -> f
     return float(value)
 
 
+def _default_audio_first_edit(plan: dict) -> dict:
+    return {
+        "schema_version": 1,
+        "script_revision": plan["plan_revision"],
+        "timing_status": plan["timing_status"],
+        "voice": {"provider": "external", "path": plan["source_audio"]["path"], "timing_path": None},
+        "music": {"path": None, "rights": "original", "ducking": False},
+        "caption_placement": {"safe_rect": {"x": 90, "y": 200, "width": 810, "height": 1250}},
+        "timeline": [
+            {
+                "scene_id": scene["scene_id"],
+                "clip_path": scene["clip_path"],
+                "source_in_s": 0.0,
+                "source_out_s": None,
+                "transition_in": scene["transition_in"],
+                "overlap_s": scene["overlap_s"],
+                "speed": 1.0,
+                "gentle_zoom": False,
+                "source_audio": {"clean_ambience": not scene["mute_generated_audio"]},
+                "sfx": None,
+                "caption_placement": "bottom_safe_center",
+                "highlight_keywords": [],
+                "cover_overlay": False,
+            }
+            for scene in plan["scenes"]
+        ],
+        "export": {"width": 1080, "height": 1920, "fps": 30, "format": "mp4"},
+    }
+
+
+def _normalize_audio_first_plan(plan: dict) -> dict:
+    return {
+        **plan,
+        "script_revision": plan["plan_revision"],
+        "scenes": [
+            {
+                **scene,
+                "beat": scene["phase"],
+                "target_duration_s": scene["required_duration_s"],
+                "narration": scene["audio_segment"]["transcript_text"],
+                "cover_path": None,
+            }
+            for scene in plan["scenes"]
+        ],
+    }
+
+
 def load_episode(paths: EpisodePaths, *, voice_only: bool = False) -> EpisodeData:
     state = load_state(paths)
+    production_mode = state.get("production_mode", "script_first")
     revision = state["script_revision"]
+    if production_mode == "audio_first":
+        if state["status"] not in READY_STATES or state.get("approved_prompt_revision") != revision:
+            raise PipelineError(
+                f"State is {state['status']}. Complete storyboard and Muse prompt approval for plan revision {revision} first."
+            )
+        if state["status"] == "blocked":
+            recovery = state.get("engine", {}).get("runtime_block", {})
+            if recovery.get("at") != state.get("updated_at") or recovery.get("blockers_hash") != digest(state["blockers"]):
+                raise PipelineError("The Skill has blocked this episode. Resolve the recorded production blockers before continuing.")
+        plan = _object(paths.working("scene_plan.json"))
+        _validate_script(paths, mode="audio_first")
+        if plan["plan_revision"] != revision:
+            raise PipelineError("scene_plan.json and production_state.json revisions differ. Reconcile approvals.")
+        normalized = _normalize_audio_first_plan(plan)
+        resolve_repo(paths.root, plan["source_audio"]["path"])
+        for scene in normalized["scenes"]:
+            for key in ("clip_path", "character_path", "background_path"):
+                if scene[key] is not None:
+                    resolve_repo(paths.root, scene[key])
+            for ref in scene.get("reference_assets", []):
+                resolve_repo(paths.root, ref)
+        plan_path = paths.working("edit_plan.json")
+        edit = _object(plan_path) if plan_path.is_file() else _default_audio_first_edit(plan)
+        _validate_edit(paths, normalized, edit, False)
+        if state["expected_clips"] != [scene["scene_id"] for scene in normalized["scenes"]]:
+            raise PipelineError("production_state.expected_clips must match the approved scene IDs in scene_plan order")
+        return EpisodeData(normalized, edit, state, production_mode="audio_first")
+
     if state.get("approved_script_revision") != revision:
         raise PipelineError(f"State is {state['status']}. Approve script revision {revision} in the Skill before generating audio.")
     if not voice_only and (state["status"] not in READY_STATES or state.get("approved_prompt_revision") != revision):
@@ -83,7 +165,7 @@ def load_episode(paths: EpisodePaths, *, voice_only: bool = False) -> EpisodeDat
         if recovery.get("at") != state.get("updated_at") or recovery.get("blockers_hash") != digest(state["blockers"]):
             raise PipelineError("The Skill has blocked this episode. Resolve the recorded production blockers before continuing.")
     script = _object(paths.working("script.json"))
-    _validate_script(paths)
+    _validate_script(paths, mode="script_first")
     if script["script_revision"] != revision:
         raise PipelineError("script.json and production_state.json revisions differ. Resume the Skill and reconcile approvals.")
     for scene in script["scenes"]:
@@ -98,7 +180,7 @@ def load_episode(paths: EpisodePaths, *, voice_only: bool = False) -> EpisodeDat
         raise PipelineError("edit_plan.json is empty")
     if not voice_only and state["expected_clips"] != [scene["scene_id"] for scene in script["scenes"]]:
         raise PipelineError("production_state.expected_clips must match the approved scene IDs in script order")
-    return EpisodeData(script, edit, state)
+    return EpisodeData(script, edit, state, production_mode="script_first")
 
 
 def _validate_edit(paths: EpisodePaths, script: dict, edit: dict, voice_only: bool) -> None:

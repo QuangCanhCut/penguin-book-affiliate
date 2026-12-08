@@ -104,6 +104,14 @@ def environment(root: Path, settings: dict, media, *, require_edge: bool = False
             check(report, "PASS", package, version)
         except importlib.metadata.PackageNotFoundError:
             check(report, "FAIL" if mandatory else "WARNING", package, "Install requirements.txt in the virtual environment")
+    for package in ("faster-whisper", "openai-whisper", "librosa"):
+        try:
+            version = importlib.metadata.version(package)
+            report["versions"][package] = version
+            check(report, "PASS", f"MODE B optional ({package})", version)
+        except importlib.metadata.PackageNotFoundError:
+            check(report, "WARNING", f"MODE B optional ({package})",
+                  "Optional for Audio-first local ASR/tempo; install via pip install -r requirements-audio.txt")
     for name in ("ffmpeg", "ffprobe"):
         try:
             version = media.run(name, ["-version"], timeout=30).stdout.splitlines()[0]

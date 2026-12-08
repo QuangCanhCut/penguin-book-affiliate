@@ -23,6 +23,8 @@ def _transition(value) -> str:
         return "cut"
     if value in ("crossfade", "cross_fade", "cross-fade", "xfade", "dissolve"):
         return "crossfade"
+    if value in ("fadeblack", "fade_black", "fade-black"):
+        return "fadeblack"
     raise PipelineError(f"Unsupported transition: {value}")
 
 
@@ -105,7 +107,7 @@ def _fades(rows: list, boundaries: list, fps: int, settings: dict) -> list[tuple
     fades = [(0, 0)]
     for index, row in enumerate(rows[1:], 1):
         kind = _transition(row.get("transition_in", settings["transition"]))
-        request = finite(row.get("overlap_s", settings["overlap_s"]), "overlap_s", 0, settings["max_crossfade_s"]) if kind == "crossfade" else 0
+        request = finite(row.get("overlap_s", settings["overlap_s"]), "overlap_s", 0, settings["max_crossfade_s"]) if kind in {"crossfade", "fadeblack"} else 0
         frames = min(_frames(request, fps), boundaries[index] - boundaries[index - 1] - 1,
                      boundaries[index + 1] - boundaries[index] - 1)
         fades.append((frames // 2, frames - frames // 2))
@@ -133,7 +135,7 @@ def _music(root, plan: dict, duration: float, warnings: list, settings: dict):
             "gain": finite(plan.get("gain", settings["music_gain"]), "music.gain", 0, 1)}
 
 
-def _audio_events(root, row, clip, built, settings, warnings):
+def _audio_events(root, row, clip, built, settings, warnings, *, force_mute_source: bool = False):
     events = []
     sid, start, duration = row["scene_id"], built["start_s"], built["duration_s"]
     for kind in ("ambience", "sfx"):
@@ -159,7 +161,7 @@ def _audio_events(root, row, clip, built, settings, warnings):
                                "gain": finite(event.get("gain", settings[f"{kind}_gain"]), f"{kind}.gain", 0, 1),
                                "speed": 1, "loop": kind == "ambience" and event.get("loop", True) is True})
     source = row.get("source_audio")
-    if isinstance(source, dict) and source.get("clean_ambience") is True:
+    if isinstance(source, dict) and source.get("clean_ambience") is True and not force_mute_source:
         if clip.get("audio_usable") and _rights(source.get("rights")):
             segment = built["segments"][0]
             events.append({"kind": "source", "path": clip["path"], "start_s": start,
@@ -243,12 +245,14 @@ def build_timeline(paths, data, manifest, timings, settings, media) -> dict:
             raise PipelineError(f"{sid}: clip manifest does not match the current approved scene.")
         before, after = fades[index]
         start, end = boundaries[index] - before, boundaries[index + 1] + fades[index + 1][1]
+        incoming_kind = _transition(row.get("transition_in", settings["timeline"]["transition"]))
         placement = row.get("caption_placement")
         if isinstance(placement, str):
             placement = caption_aliases.get(placement, placement)
         built = {"scene_id": sid, "beat": scene["beat"], "start_frame": start, "end_frame": end,
                  "start_s": start / fps, "end_s": end / fps, "duration_s": (end - start) / fps,
-                 "target_duration_s": scene["target_duration_s"], "transition_in": "crossfade" if before + after else "cut",
+                 "target_duration_s": scene["target_duration_s"],
+                 "transition_in": incoming_kind if before + after else "cut",
                  "overlap_frames": before + after, "overlap_s": (before + after) / fps,
                  "caption_placement": placement, "highlight_keywords": row.get("highlight_keywords", []),
                  "narration_start_s": timings["scenes"][index].get("speech_start_s"),
@@ -264,13 +268,26 @@ def build_timeline(paths, data, manifest, timings, settings, media) -> dict:
             isinstance(request, dict) and request.get("enabled") is not False
             or request is None and scene["beat"] in {"insight", "cta"} and bool(scene.get("cover_path"))
         )
-        audio_events.extend(_audio_events(paths.root, row, clip, built, settings["audio"], warnings))
+        force_mute = data.production_mode == "audio_first" and scene.get("mute_generated_audio", True)
+        audio_events.extend(_audio_events(paths.root, row, clip, built, settings["audio"], warnings,
+                                          force_mute_source=force_mute))
         scenes.append(built)
     if deficits:
         raise PipelineError("\n".join(deficits))
-    timeline = {"schema_version": 1, "script_revision": manifest["script_revision"], "fps": fps,
+    if data.production_mode == "audio_first":
+        music_plan = data.edit.get("music", {}) or {}
+        if music_plan.get("path"):
+            music = _music(paths.root, music_plan, total / fps, warnings, settings["audio"])
+            if music:
+                warnings.append("MODE B master audio already contains its soundtrack; extra music layer was explicitly requested.")
+        else:
+            music = None
+    else:
+        music = _music(paths.root, data.edit.get("music", {}), total / fps, warnings, settings["audio"])
+    timeline = {"schema_version": 1, "production_mode": data.production_mode,
+                "script_revision": manifest["script_revision"], "fps": fps,
                 "total_frames": total, "duration_s": total / fps, "narration_duration_s": timings["duration_s"],
-                "scenes": scenes, "music": _music(paths.root, data.edit.get("music", {}), total / fps, warnings, settings["audio"]),
+                "scenes": scenes, "music": music,
                 "audio_events": audio_events, "warnings": warnings, "crop_approved": data.edit.get("crop_approved") is True,
                 "caption_safe_area": _caption_safe_rect(data.edit),
                 "opening_frame": 0, "ending_frame": total - 1}

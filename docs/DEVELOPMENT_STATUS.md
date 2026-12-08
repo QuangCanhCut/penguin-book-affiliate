@@ -57,6 +57,12 @@ Xây dựng hệ thống bán tự động sản xuất video TikTok Book Affili
    - Bổ sung bảng kiến trúc module `penguin_video/`, hướng dẫn kích hoạt `.venv`, dùng `book_content.txt` độc lập, câu lệnh mẫu gọi Antigravity hậu kỳ, giải thích cơ chế vô hiệu hóa cache và hướng dẫn chi tiết cho tập pilot Phương pháp học Simon.
 6. **Xác minh thực tế toàn bộ hệ thống & tạo `DEVELOPMENT_STATUS.md`.**
 
+- **Nâng cấp Dual-Mode (MODE A Script-first + MODE B Audio-first):**
+  - Thêm `penguin_video/audio_analysis.py` + CLI `scripts/00_analyze_audio.py` cho Stage 1 Audio Intelligence (FFprobe/FFmpeg loudness & silence, RMS energy curve, buildup/climax windows, tùy chọn `faster-whisper`/`openai-whisper` + `librosa`, hỗ trợ `--transcript-path`, phân tách rõ `measured` vs `inferred`, tuyệt đối không bịa transcript/timestamps/BPM).
+  - Thêm `scene_plan.schema.json`, nâng cấp `validate_episode.py` hỗ trợ `--mode auto|script_first|audio_first`, cập nhật `SKILL.md` (v2.0) và `references/audio_first_workflow.md`.
+  - Mở rộng `models.py`, `paths.py`, `config.py`, `assets.py`, `timeline.py`, `subtitles.py`, `audio.py` (`mix_audio_master`), `render.py` (`fadeblack` + xử lý video không phụ đề), `qc.py` (`quality_report.md`), `pipeline.py` (`prepare-audio`), và `cli.py` (`--project`, `--stage analyze-audio`, `--stage prepare-audio`) mà vẫn giữ nguyên 100% tương thích ngược MODE A.
+  - Thêm `requirements-audio.txt` (tùy chọn cục bộ, không paid API) và `input_audio/.gitkeep` (đã thêm vào `.gitignore`).
+
 ---
 
 ## 5. Trạng thái các module

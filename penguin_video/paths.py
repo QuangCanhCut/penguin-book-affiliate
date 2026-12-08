@@ -90,3 +90,8 @@ class EpisodePaths:
     def final(self) -> Path:
         area = writable_path(self.root, self.output)
         return writable_path(self.root, f"{self.output}/{self.book}/{self.episode}_final.mp4", area)
+
+    @property
+    def final_audio_first(self) -> Path:
+        area = writable_path(self.root, self.output)
+        return writable_path(self.root, f"{self.output}/{self.book}/{self.episode}/final_video.mp4", area)

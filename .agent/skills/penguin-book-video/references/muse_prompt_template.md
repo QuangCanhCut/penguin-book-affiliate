@@ -16,6 +16,23 @@ Avoid redesign, extra limbs, deformed glasses, flicker, abrupt motion, shaky cam
 ```
 If no negative-prompt field exists, keep the avoidance lines in the main prompt. Do not ask to erase source marks.
 
+## MODE B (Audio-first) Dual Prompt Structure (Image + Video)
+
+For MODE B (`scene_plan.json` + `muse_prompts.md`), provide both a start-frame **Image Prompt** and an **Image-to-Video Prompt** plus explicit **Negative Constraints**:
+
+- **Image Prompt (`image_prompt_en`):**
+```
+Vertical 9:16, hand-drawn 2D cozy lo-fi anime illustration. Use the supplied [background] as the exact setting reference and [character] as the exact mascot reference. [Framing, subject placement away from bottom/right TikTok UI, pose, facial expression, lighting, muted earthy palette, start-frame composition.] Preserve the supplied penguin identity: moderately chubby upright proportions, charcoal head/body, cream facial patches, small orange beak and feet, round dark-rimmed glasses, cream cable-knit turtleneck sweater, delicate slightly irregular ink linework.
+```
+- **Video Prompt (`video_prompt_en`):**
+```
+Vertical 9:16, hand-drawn 2D cozy lo-fi anime animation from the supplied reference / start frame. [Duration if supported.] [One primary gentle character action, subtle breathing/blinking, ambient motion such as rain, steam, drifting leaves, or soft light shift.] [Simple camera movement: locked shot or slow subtle push-in/pan.] [End-frame state for clean continuity to next scene.] Keep character proportions, round glasses, and cable-knit sweater completely consistent. Silent output; original master audio will be synced in post-production.
+```
+- **Negative Constraints (`negative_constraints_en`):**
+```
+redesign, extreme chibi proportions, extra limbs or fingers, deformed or missing glasses, altered sweater pattern, glossy 3D, hyperrealism, neon oversaturation, abrupt cuts, shaky camera, rapid morphing, flicker, added text, subtitles, logos, generated dialogue, background music, sound effects.
+```
+
 ## Example (illustrative, not book evidence)
 Scene 01, BG01 + CH03, 6 s provisional, medium close-up; worried penguin beside rainy study desk. Narration: “Có những tối, mở sách ra rồi mà đầu mình vẫn đầy những chuyện khác.”
 

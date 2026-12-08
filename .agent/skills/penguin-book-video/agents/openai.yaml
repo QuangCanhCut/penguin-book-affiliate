@@ -1,4 +1,4 @@
 interface:
-  display_name: "Penguin Book Video"
-  short_description: "Vietnamese book storytelling, Muse prompts, and video editing"
-  default_prompt: "Use Penguin Book Video to prepare or resume a book affiliate episode."
+  display_name: "Penguin Video (Script-first & Audio-first)"
+  short_description: "Dual-mode TikTok storytelling: book affiliate scripts and audio-first sound videos"
+  default_prompt: "Use Penguin Video to run MODE A (book affiliate) or MODE B (audio-first from a supplied sound file)."

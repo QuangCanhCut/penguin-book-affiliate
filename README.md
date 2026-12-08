@@ -1,15 +1,18 @@
-# 🐧 Penguin Book Affiliate
+# 🐧 Penguin Book Affiliate & Audio-first Storytelling
 
-Hệ thống bán tự động sản xuất video kể chuyện sách dạng dọc (9:16, 1080×1920, 30 FPS) cho TikTok Book Affiliate. Nội dung hướng đến khán giả Việt 18–30 tuổi, với nhân vật chim cánh cụt mặc áo len kem, đeo kính tròn, lời kể “Mình – Cậu”, phong cách Warm Cozy Lo-fi 2D Anime và giọng nữ trẻ dịu dàng. Mỗi tập tập trung vào một vấn đề đời thường, một ý có căn cứ từ sách và một gợi ý thực hành. Hệ thống không tự động đăng TikTok.
+Hệ thống bán tự động sản xuất video kể chuyện dọc (9:16, 1080×1920, 30 FPS) cho kênh TikTok nhân vật chim cánh cụt mặc áo len kem, đeo kính tròn, phong cách Warm Cozy Lo-fi 2D Anime. Hỗ trợ hai quy trình độc lập:
+- **MODE A (`script_first`):** Kể chuyện giới thiệu sách TikTok Book Affiliate (giọng đọc nữ “Mình – Cậu” qua Edge TTS hoặc bản thu ngoài, nhạc nền, SFX, overlay bìa sách).
+- **MODE B (`audio_first`):** Video truyền động lực / chữa lành / tâm lý / storytelling xây kênh dựa trên file âm thanh có sẵn (giữ nguyên âm thanh gốc làm đồng hồ chính, không ép chèn sách hay CTA bán hàng).
+
+Hệ thống không tự động đăng TikTok.
 
 ## Kiến trúc hệ thống & Vai trò các thành phần
 
 | Thành phần | Vai trò |
 | --- | --- |
-| Antigravity | Chạy [skill penguin-book-video](.agent/skills/penguin-book-video/SKILL.md) để phân tích nguồn, soạn kịch bản, storyboard, prompt Muse, lưu các mốc duyệt và gọi engine hậu kỳ có sẵn khi người dùng đưa clip vào workspace. |
-| Muse AI | Công cụ tạo chuyển động thủ công từ ảnh tham chiếu; người dùng tạo và tải từng clip cảnh về `workspace/<book_slug>/<episode_id>/clips/`. |
-| Codex / Engineering | Phát triển, kiểm thử và bảo trì bộ module Python `penguin_video/` cùng hệ thống CLI trong `scripts/`. |
-| Python, FFmpeg & FFprobe | Đo thời lượng lời đọc (Edge TTS hoặc bản thu ngoài), kiểm tra clip, lập timeline theo khung hình, tạo phụ đề SRT/ASS, trộn âm thanh có ducking, render MP4 và chạy QC kỹ thuật. |
+| Antigravity | Chạy [skill penguin-book-video](.agent/skills/penguin-book-video/SKILL.md) ở **MODE A** (phân tích sách, viết kịch bản) hoặc **MODE B** (phân tích âm thanh, thiết kế visual metaphors, storyboard, prompt Image+Video Muse AI) và điều phối CLI hậu kỳ. |
+| Muse AI | Công cụ tạo chuyển động thủ công từ ảnh tham chiếu; người dùng tạo và tải từng clip cảnh về `workspace/<slug>/<episode_id>/clips/`. |
+| Python Engine (`penguin_video/`) | Phân tích âm thanh cục bộ (`audio_analysis.py`), đo thời lượng, kiểm tra clip, lập timeline theo khung hình, tạo phụ đề SRT/ASS, trộn/giữ âm thanh gốc, render MP4 9:16 và chạy QC kỹ thuật. |
 
 ```text
 Nguồn sách (input_books/) → Phân tích & Kịch bản → Storyboard & Prompt Muse
@@ -24,7 +27,8 @@ Skill điều phối các quyết định sáng tạo và trạng thái duyệt 
 | Module | Chức năng chính |
 | --- | --- |
 | `assets.py` | Preflight môi trường (Python, thư viện, FFmpeg/FFprobe, codec/filter, font tiếng Việt) và kiểm kê `assets/` (`CH01`–`CH08`, `BG01`–`BG10`, nhạc nền, SFX). |
-| `voiceover.py` | Tổng hợp giọng đọc nữ tiếng Việt qua Edge TTS (cache theo segment, retry khi lỗi mạng) hoặc nhập bản thu ngoài (`external`) + file mốc thời gian; đo thời lượng thực tế làm đồng hồ chính. |
+| `audio_analysis.py` | Phân tích âm thanh đầu vào cho MODE B (duration, loudness, khoảng lặng, đường năng lượng RMS, cao trào, tùy chọn `faster-whisper`/`whisper`/`librosa`), và chuẩn bị `master_audio.wav` giữ nguyên sound gốc. |
+| `voiceover.py` | (MODE A) Tổng hợp giọng đọc nữ tiếng Việt qua Edge TTS (cache theo segment, retry khi lỗi mạng) hoặc nhập bản thu ngoài (`external`) + file mốc thời gian; đo thời lượng thực tế làm đồng hồ chính. |
 | `clips.py` | Kiểm tra clip Muse bằng FFprobe (`vfrdet`, độ phân giải, FPS, luồng âm thanh), trích khung hình đại diện và gắn SHA-256 + `script_revision` vào `clip_manifest.json`. |
 | `timeline.py` | Dựng `timeline.json` chuẩn khung hình 30 FPS từ độ dài lời thoại thực tế; xử lý trim, làm chậm (`min_speed`), giữ khung cuối (`max_hold_s`), ghép B-roll, chồng hình crossfade và `cover_overlay`. |
 | `subtitles.py` | Sinh `subtitles.srt` và `subtitles.ass` UTF-8 màu kem (`#F5EFE6`), highlight từ khóa vàng ấm (`#EBC17E`), căn chỉnh vùng an toàn TikTok và kiểm tra không chồng chéo thời gian. |
@@ -296,7 +300,24 @@ Có thể truyền `--config path/to/custom.json` khi chạy CLI hoặc đặt `
 & ./.venv/Scripts/python.exe -m pytest -q
 ```
 
-- **Trạng thái kiểm chứng:** Bộ kiểm thử tự động kiểm tra đầy đủ đường dẫn Unicode, cấu hình, schema, voiceover cache/retry (mock Edge TTS), clip inspection, timeline continuity/slowdown/hold/B-roll, phụ đề ASS/SRT tiếng Việt, audio mixing có ducking, render MP4 H.264/AAC, QC và các cổng duyệt/bảo vệ file final.
+- **Trạng thái kiểm chứng:** Bộ kiểm thử tự động kiểm tra đầy đủ đường dẫn Unicode, cấu hình, schema (MODE A & MODE B), voiceover cache/retry (mock Edge TTS), phân tích âm thanh cục bộ & chống bịa transcript (synthetic fixtures), clip inspection, timeline continuity/slowdown/hold/B-roll, phụ đề ASS/SRT tiếng Việt, audio mixing/master preservation, render MP4 H.264/AAC, QC và các cổng duyệt/bảo vệ file final.
+- **Tùy chọn cài thêm cho MODE B (Audio-first đầy đủ ASR & BPM cục bộ, không dùng paid API):**
+  ```powershell
+  & ./.venv/Scripts/python.exe -m pip install -r requirements-audio.txt
+  ```
+- **Lưu ý bản quyền sound:** Khi dùng MODE B, luôn kiểm tra quyền sử dụng thương mại/TikTok của file âm thanh gốc trước khi đăng video.
+
+## Quy trình nhanh MODE B (Audio-first — Xây kênh từ sound có sẵn)
+
+1. Đặt file âm thanh (`.mp3`, `.wav`, `.m4a`, …) vào `input_audio/` (hoặc gửi đường dẫn trực tiếp).
+2. Nhắn Agent trong Antigravity:
+   > “Chạy MODE B với file âm thanh `<đường_dẫn_sound>` cho project `<ten-du-an>` (`episode_001`).”
+3. Agent tự chạy `scripts/00_analyze_audio.py` → xuất `audio_analysis.json`, `transcript.srt` (nếu có ASR/transcript), `emotional_arc.json`, thiết kế `storyboard.md`, `scene_plan.json` và `muse_prompts.md` (gồm Image Prompt + Video Prompt tiếng Anh copy trực tiếp + danh sách ảnh tham chiếu).
+4. Tạo từng clip trên Muse AI (tỷ lệ 9:16, tắt âm thanh gốc), lưu thành `workspace/<ten-du-an>/episode_001/clips/scene_01.mp4`, `scene_02.mp4`, … rồi nhắn Agent hậu kỳ:
+   > “Đã có đủ clip Muse cho `<ten-du-an>/episode_001`. Chạy hậu kỳ MODE B và xuất bản review.”
+5. Agent chạy `scripts/run_pipeline.py --project <ten-du-an> --episode episode_001 --stage post-production --confirm-clips --resume`, tạo `edit_timeline.json`, `renders/draft.mp4` và `quality_report.md`; sau khi bạn duyệt `review_id`, xuất ra `output_videos/<ten-du-an>/episode_001/final_video.mp4`.
+
+*(Chi tiết hợp đồng và tiêu chí duyệt clip xem tại [audio_first_workflow.md](.agent/skills/penguin-book-video/references/audio_first_workflow.md).)*
 - **Giới hạn đã biết:**
   - Việc tổng hợp Edge TTS trực tiếp phụ thuộc kết nối mạng tới dịch vụ Microsoft Edge TTS; nếu môi trường ngoại tuyến hoặc bị chặn kết nối, cần dùng bản thu ngoài (`voice.provider: "external"`).
   - Trong `assets/backgrounds/`, cả 10 ảnh gốc đều có dấu sao nhỏ của Gemini ở góc dưới phải (được giữ nguyên để tôn trọng tài nguyên gốc).

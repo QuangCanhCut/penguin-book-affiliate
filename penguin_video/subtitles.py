@@ -296,6 +296,11 @@ def generate_subtitles(paths: EpisodePaths, data: EpisodeData, timeline: dict,
     if _font_key(family) != _font_key(options["font"]):
         warnings.append(f"Using Vietnamese-compatible font {family} in place of {options['font']}")
 
+    if timeline.get("production_mode") == "audio_first":
+        return _generate_audio_first_subtitles(
+            paths, data, timeline, timings, options, font, family, font_path.name, width, height, bounds, max_width, warnings
+        )
+
     cues = []
     for scene in data.scenes:
         text = scene["narration"]
@@ -338,4 +343,96 @@ def generate_subtitles(paths: EpisodePaths, data: EpisodeData, timeline: dict,
     write_text(paths.subtitles / "subtitles.srt", "\n".join(srt) + "\n")
     write_text(paths.subtitles / "subtitles.ass", "\n".join(ass) + "\n")
     return {"cue_count": len(cues), "cues": cues, "font": family, "font_file": font_path.name,
+            "warnings": list(dict.fromkeys(warnings))}
+
+
+def _scene_for_time(scenes: list[dict], time_s: float) -> dict:
+    for scene in scenes:
+        if scene["start_s"] <= time_s <= scene["end_s"]:
+            return scene
+    return min(scenes, key=lambda scene: min(abs(scene["start_s"] - time_s), abs(scene["end_s"] - time_s)))
+
+
+def _generate_audio_first_subtitles(
+    paths: EpisodePaths,
+    data: EpisodeData,
+    timeline: dict,
+    timings: dict,
+    options: dict,
+    font: Any,
+    family: str,
+    font_file: str,
+    width: int,
+    height: int,
+    bounds: tuple,
+    max_width: float,
+    warnings: list[str],
+) -> dict:
+    duration = timeline["duration_s"]
+    visuals = timeline["scenes"]
+    raw_cues = list(timings.get("transcript_cues") or [])
+    if not raw_cues:
+        for scene in data.scenes:
+            text = scene.get("narration", "").strip()
+            if not text:
+                continue
+            t = next((row for row in timings.get("scenes", []) if row["scene_id"] == scene["scene_id"]), None)
+            if t and t.get("speech_start_s") is not None and t.get("speech_end_s") is not None:
+                raw_cues.append({
+                    "start_s": t["speech_start_s"],
+                    "end_s": t["speech_end_s"],
+                    "text": text,
+                    "boundaries": t.get("boundaries", []),
+                })
+
+    cues = []
+    for cue_index, item in enumerate(raw_cues):
+        text = str(item.get("text", "")).strip()
+        if not text:
+            continue
+        start = max(0.0, float(item["start_s"]))
+        end = min(duration, float(item["end_s"]))
+        if end <= start:
+            continue
+        next_start = min(duration, float(raw_cues[cue_index + 1]["start_s"])) if cue_index + 1 < len(raw_cues) else duration
+        visual = _scene_for_time(visuals, (start + end) / 2)
+        pieces = _pieces(text, item.get("boundaries", []))
+        if not pieces:
+            pieces = [{"text": text, "start_s": start, "end_s": end}]
+        groups = _group(pieces, font, options, max_width)
+        for g_idx, group in enumerate(groups):
+            end_limit = min(duration, next_start, groups[g_idx + 1]["start_s"] if g_idx + 1 < len(groups) else min(duration, end + 0.15, next_start))
+            cue_start = max(group["start_s"], cues[-1]["end_s"] if cues else 0.0)
+            if end_limit - cue_start < 0.01:
+                continue
+            cue_end = min(end_limit, max(group["end_s"] + 0.13, cue_start + 0.7))
+            lines = _wrap(group["text"], font, options["max_chars"], max_width)
+            if not lines:
+                continue
+            if len(lines) > options["max_lines"] or any(len(line) > options["max_chars"] or font.getlength(line) > max_width for line in lines):
+                warnings.append(f"{visual['scene_id']}: caption exceeds preferred line count or width")
+            if len(" ".join(lines)) / max(0.05, cue_end - cue_start) > options.get("max_chars_per_s", 24):
+                warnings.append(f"{visual['scene_id']}: fast caption, review readability with master audio")
+            cues.append({
+                "scene_id": visual["scene_id"],
+                "start_s": cue_start,
+                "end_s": cue_end,
+                "lines": lines,
+                "ass": _position(visual, bounds, lines, font, width, height, options)
+                + _highlight(lines, visual.get("highlight_keywords") or [], options),
+            })
+
+    validate_subtitle_timing(cues, duration)
+    paths.subtitles.mkdir(parents=True, exist_ok=True)
+    srt = []
+    ass = [_ass_header(family, options, width, height).rstrip("\n")]
+    for index, cue in enumerate(cues, 1):
+        start, end = cue["start_s"], cue["end_s"]
+        srt.extend([str(index), f"{_timestamp(start, 1000, ',', 2)} --> {_timestamp(end, 1000, ',', 2)}", *cue["lines"], ""])
+        ass.append(f"Dialogue: 0,{_timestamp(start, 100, '.')},{_timestamp(end, 100, '.')},Default,,0,0,0,,{cue['ass']}")
+    if not cues:
+        warnings.append("Audio-first episode has 0 timed speech cues; rendering without burned-in captions.")
+    write_text(paths.subtitles / "subtitles.srt", ("\n".join(srt) + "\n") if srt else "")
+    write_text(paths.subtitles / "subtitles.ass", "\n".join(ass) + "\n")
+    return {"cue_count": len(cues), "cues": cues, "font": family, "font_file": font_file,
             "warnings": list(dict.fromkeys(warnings))}

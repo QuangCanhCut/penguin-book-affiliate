@@ -36,6 +36,10 @@ _FRACTIONAL = {
     "video.target_min_s", "video.target_max_s", "video.fade_in_s", "video.fade_out_s",
     "audio.loudness_lufs", "audio.ducking.ratio", "audio.ducking.attack_ms",
     "audio.ducking.release_ms", "subtitles.outline", "subtitles.shadow",
+    "audio_first.min_duration_s", "audio_first.max_duration_s",
+    "audio_first.preferred_scene_min_s", "audio_first.preferred_scene_max_s",
+    "audio_first.silence_threshold_db", "audio_first.silence_min_s",
+    "audio_first.energy_window_s", "audio_first.master_true_peak_db",
 }
 
 
@@ -57,6 +61,7 @@ def load_settings(root: Path, config: Path | None = None, episode: Path | None =
 def validate_settings(root: Path, settings: Settings) -> None:
     video, voice, audio = (settings[key] for key in ("video", "voice", "audio"))
     subs, timing, preview = (settings[key] for key in ("subtitles", "timeline", "preview"))
+    audio_first = settings["audio_first"]
     checks = {
         "video dimensions (even, 9:16)": 72 <= video["width"] <= 2160 and video["width"] % 2 == 0
         and video["height"] * 9 == video["width"] * 16,
@@ -92,6 +97,14 @@ def validate_settings(root: Path, settings: Settings) -> None:
         and 0 <= timing["overlap_s"] <= timing["max_crossfade_s"] <= 1
         and 0.8 <= timing["min_speed"] <= 1 and 0 <= timing["max_hold_s"] <= 1,
         "tool names": all(name.strip() and "\0" not in name for name in settings["tools"].values()),
+        "audio_first durations": 0 < audio_first["min_duration_s"] <= audio_first["max_duration_s"] <= 600
+        and 0.5 <= audio_first["preferred_scene_min_s"] <= audio_first["preferred_scene_max_s"] <= 30,
+        "audio_first silence/energy": -80 <= audio_first["silence_threshold_db"] <= -5
+        and 0.05 <= audio_first["silence_min_s"] <= 5 and 0.1 <= audio_first["energy_window_s"] <= 2,
+        "audio_first model/master": isinstance(audio_first["whisper_model"], str)
+        and bool(audio_first["whisper_model"].strip())
+        and isinstance(audio_first["normalize_master"], bool)
+        and -9 <= audio_first["master_true_peak_db"] <= -0.5,
     }
     invalid = [label for label, passed in checks.items() if not passed]
     if invalid:

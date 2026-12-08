@@ -11,6 +11,7 @@ from .render import render_profile
 from .subtitles import validate_subtitle_timing
 
 CREATIVE_FILES = ("book_analysis.md", "script.md", "storyboard.md", "muse_prompts.md", "publishing.md")
+AUDIO_FIRST_FILES = ("audio_analysis.json", "emotional_arc.json", "storyboard.md", "scene_plan.json", "muse_prompts.md")
 REVIEW = [
     "Đối chiếu từng cảnh với storyboard, nhân vật, ánh sáng và chuyển động.",
     "Xem mở đầu, các điểm cắt, insight, CTA và khung cuối để kiểm tra nhịp kể.",
@@ -18,6 +19,13 @@ REVIEW = [
     "Nghe trên loa điện thoại để kiểm tra phát âm và độ rõ của lời đọc, nhạc nền và SFX.",
     "Kiểm tra đúng ấn bản bìa, nguồn sách, sản phẩm liên kết và công bố tiếp thị liên kết.",
     "Xác nhận quyền sử dụng thương mại đối với hình ảnh, clip, bìa, giọng đọc, nhạc và SFX đã dùng.",
+]
+AUDIO_FIRST_REVIEW = [
+    "Đối chiếu từng cảnh với storyboard, tính nhất quán của nhân vật chim cánh cụt (tỷ lệ, kính tròn, áo len kem), bối cảnh và ánh sáng.",
+    "Kiểm tra hook 3 giây đầu, nhịp cao trào, visual metaphors và sự đồng bộ cảm xúc với âm thanh gốc.",
+    "Kiểm tra dấu tiếng Việt, chính tả transcript, đồng bộ và vị trí phụ đề trên giao diện TikTok dự kiến.",
+    "Nghe kiểm tra trên loa điện thoại: âm thanh gốc giữ nguyên tốc độ và sắc thái, clip Muse AI đã tắt tiếng hoàn toàn, không bị rè/clipping.",
+    "Xác nhận quyền sử dụng âm thanh gốc (nhạc nền/lời thoại) và các asset tham chiếu trước khi đăng TikTok.",
 ]
 
 
@@ -113,7 +121,11 @@ def _cover_check(paths, cover, frame, settings, preview) -> str:
 
 
 def quality_check(paths, timeline, settings, media, draft: Path, *, preview: bool, input_hash: str) -> dict:
-    report = {"checks": [], "frames": [], "manual_review": REVIEW, "preview": preview,
+    is_audio_first = timeline.get("production_mode") == "audio_first"
+    checklist = AUDIO_FIRST_REVIEW if is_audio_first else REVIEW
+    creative_files = AUDIO_FIRST_FILES if is_audio_first else CREATIVE_FILES
+    report = {"checks": [], "frames": [], "manual_review": checklist, "preview": preview,
+              "production_mode": timeline.get("production_mode", "script_first"),
               "script_revision": timeline["script_revision"], "draft_path": relative(paths.root, draft)}
     try:
         info = media.probe(draft)
@@ -125,26 +137,40 @@ def quality_check(paths, timeline, settings, media, draft: Path, *, preview: boo
         _scan(report, draft, media, timeline["duration_s"])
     except (PipelineError, OSError) as exc:
         check(report, "FAIL", "Media validation", str(exc))
-    for filename in CREATIVE_FILES:
+    for filename in creative_files:
         artifact = paths.working(filename)
         if not artifact.is_file() or not artifact.stat().st_size:
             check(report, "WARNING" if preview else "FAIL", "Creative artifact", f"Missing {filename}.")
     duration = timeline["duration_s"]
-    target = settings["video"]
-    within_target = target["target_min_s"] <= duration <= target["target_max_s"]
-    check(report, "PASS" if within_target else "WARNING" if preview else "FAIL",
-          "Target duration", f"{duration:.2f}s, target {target['target_min_s']}–{target['target_max_s']}s.")
+    if is_audio_first:
+        af = settings["audio_first"]
+        within_target = af["min_duration_s"] <= duration <= af["max_duration_s"]
+        master_match = abs(duration - timeline["narration_duration_s"]) <= max(0.06, 2 / timeline["fps"])
+        check(report, "PASS" if within_target else "WARNING",
+              "Audio-first duration range", f"{duration:.2f}s, configured range {af['min_duration_s']}–{af['max_duration_s']}s.")
+        check(report, "PASS" if master_match else "FAIL",
+              "Master audio sync duration", f"{duration:.3f}s vs {timeline['narration_duration_s']:.3f}s master sound.")
+    else:
+        target = settings["video"]
+        within_target = target["target_min_s"] <= duration <= target["target_max_s"]
+        check(report, "PASS" if within_target else "WARNING" if preview else "FAIL",
+              "Target duration", f"{duration:.2f}s, target {target['target_min_s']}–{target['target_max_s']}s.")
+    subtitle_report_path = paths.working("subtitles/subtitle_report.json")
+    subtitle_report_data = read_json(subtitle_report_path) if subtitle_report_path.is_file() else {}
+    requires_text = (
+        bool(subtitle_report_data.get("cue_count", 0))
+        if is_audio_first
+        else any(scene.get("narration_start_s") is not None for scene in timeline["scenes"])
+    )
     try:
-        count = _check_subtitles(paths, duration, any(scene.get("narration_start_s") is not None for scene in timeline["scenes"]))
+        count = _check_subtitles(paths, duration, requires_text)
         check(report, "PASS", "Subtitle timing", f"{count} matching ASS and SRT cue windows lie inside the video.")
     except (PipelineError, OSError, UnicodeError) as exc:
         check(report, "FAIL", "Subtitle timing", str(exc))
     for warning in timeline["warnings"]:
         check(report, "WARNING", "Timeline", warning)
-    subtitle_report = paths.working("subtitles/subtitle_report.json")
-    if subtitle_report.is_file():
-        for warning in read_json(subtitle_report).get("warnings", []):
-            check(report, "WARNING", "Subtitle readability", warning)
+    for warning in subtitle_report_data.get("warnings", []):
+        check(report, "WARNING", "Subtitle readability", warning)
     frames = [("opening", 0, None)]
     for index, scene in enumerate(timeline["scenes"]):
         if index:
@@ -170,12 +196,12 @@ def quality_check(paths, timeline, settings, media, draft: Path, *, preview: boo
                 check(report, "FAIL", f"Evidence {label}", str(exc))
     report["technical_status"] = "FAIL" if any(row["status"] == "FAIL" for row in report["checks"]) else "PASS"
     report["status"] = "FAIL" if report["technical_status"] == "FAIL" else "REVIEW_REQUIRED"
-    md = report_markdown("Kiểm tra kỹ thuật", report)
+    md = report_markdown("Kiểm tra kỹ thuật" + (" (Audio-first)" if is_audio_first else ""), report)
     if report.get("review_id"):
         md += f"\nMã bản dùng để duyệt `{report['review_id']}`\n"
     md += "\n## Khung hình cần xem\n\n" + "".join(
         f"- {row['label']} ({row['time_s']:.2f}s) — `{row['path']}`\n" for row in report["frames"])
-    md += "\n## REVIEW_REQUIRED — kiểm tra thủ công\n\n" + "".join(f"- [ ] {item}\n" for item in REVIEW)
+    md += "\n## REVIEW_REQUIRED — kiểm tra thủ công\n\n" + "".join(f"- [ ] {item}\n" for item in checklist)
     write_json(paths.working("qc_report.json"), report)
-    write_text(paths.working("qc_report.md"), md)
+    write_text(paths.working("quality_report.md" if is_audio_first else "qc_report.md"), md)
     return report
