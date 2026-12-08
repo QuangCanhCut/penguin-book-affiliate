@@ -1,0 +1,15 @@
+.venv/
+.tools/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.tmp-*
+
+/input_books/**
+!/input_books/.gitkeep
+
+/workspace/**
+!/workspace/.gitkeep
+
+/output_videos/**
+!/output_videos/.gitkeep

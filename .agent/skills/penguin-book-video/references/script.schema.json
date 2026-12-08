@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Penguin Book Video episode",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "script_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "book": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "edition": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source_scope": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "title",
+        "author",
+        "edition",
+        "source_scope"
+      ],
+      "additionalProperties": false
+    },
+    "episode_id": {
+      "type": "string",
+      "pattern": "^episode_[0-9]{3,}$"
+    },
+    "topic": {
+      "type": "string",
+      "minLength": 1
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^E[0-9]+$"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "enum": [
+              "original",
+              "excerpt",
+              "secondary"
+            ]
+          },
+          "locator": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paraphrase": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "source_type",
+          "locator",
+          "paraphrase"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "full_narration": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_duration_s": {
+      "type": "number",
+      "minimum": 50,
+      "maximum": 70
+    },
+    "timing_status": {
+      "enum": [
+        "estimated",
+        "measured"
+      ]
+    },
+    "muse_clip_duration_s": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "reference_mode": {
+      "enum": [
+        "unknown",
+        "single",
+        "multiple"
+      ]
+    },
+    "scenes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scene_id": {
+            "type": "string",
+            "pattern": "^scene_[0-9]{2,}$"
+          },
+          "beat": {
+            "enum": [
+              "hook",
+              "pain",
+              "empathy",
+              "insight",
+              "solution",
+              "cta",
+              "broll"
+            ]
+          },
+          "target_duration_s": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "narration": {
+            "type": "string"
+          },
+          "pause_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "delivery": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "background_id": {
+            "type": "string",
+            "pattern": "^BG(0[1-9]|10)$"
+          },
+          "background_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+          },
+          "character_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^CH0[1-8]$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "character_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_path": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shot": {
+            "enum": [
+              "wide",
+              "medium",
+              "close",
+              "detail"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "camera": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lighting": {
+            "type": "string",
+            "minLength": 1
+          },
+          "continuity": {
+            "type": "string",
+            "minLength": 1
+          },
+          "beak_motion": {
+            "type": "boolean"
+          },
+          "prompt_en": {
+            "type": "string",
+            "minLength": 1
+          },
+          "instructions_vi": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sfx_suggestions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 0
+          },
+          "clip_path": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\\\/:]+(?:/[^\\\\/:]+)+$"
+          }
+        },
+        "required": [
+          "scene_id",
+          "beat",
+          "target_duration_s",
+          "narration",
+          "pause_ms",
+          "delivery",
+          "evidence_ids",
+          "background_id",
+          "background_path",
+          "character_id",
+          "character_path",
+          "cover_path",
+          "shot",
+          "action",
+          "camera",
+          "lighting",
+          "continuity",
+          "beak_motion",
+          "prompt_en",
+          "instructions_vi",
+          "sfx_suggestions",
+          "clip_path"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "script_revision",
+    "book",
+    "episode_id",
+    "topic",
+    "evidence",
+    "full_narration",
+    "target_duration_s",
+    "timing_status",
+    "muse_clip_duration_s",
+    "reference_mode",
+    "scenes"
+  ],
+  "additionalProperties": false
+}

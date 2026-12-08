@@ -1,0 +1,4 @@
+interface:
+  display_name: "Penguin Book Video"
+  short_description: "Vietnamese book storytelling, Muse prompts, and video editing"
+  default_prompt: "Use Penguin Book Video to prepare or resume a book affiliate episode."
