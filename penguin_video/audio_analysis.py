@@ -407,10 +407,15 @@ def transcribe_audio(
 
     if backend in ("auto", "faster-whisper") and importlib.util.find_spec("faster_whisper") is not None:
         from faster_whisper import WhisperModel
+        import numpy as np
+
+        with wave.open(str(source_audio), "rb") as wf:
+            pcm_bytes = wf.readframes(wf.getnframes())
+        audio_arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
 
         model = WhisperModel(model_size, device="cpu", compute_type="int8")
         raw_segments, info = model.transcribe(
-            str(source_audio),
+            audio_arr,
             language=language,
             word_timestamps=True,
             vad_filter=True,
